@@ -129,6 +129,10 @@ NAME=$(basename "$SRC" | LC_ALL=C tr -c 'A-Za-z0-9_-' '-' | sed 's/-*$//')
 TS=$(date +%Y%m%d-%H%M%S)
 ID="${NAME}-${TS}"
 SESSION="transfer-${ID}"
+# Each transfer gets its own tmux server (socket named after the session): a long-lived
+# default server keeps the security context it was started in, and claude inside it can
+# fail to refresh OAuth ("Login expired") while a fresh server works.
+TM="tmux -L $SESSION"
 
 # Regenerable env/cache dirs only — anything else (build/, dist/) may be tracked source.
 EXCLUDES=(--exclude .venv --exclude venv --exclude node_modules --exclude __pycache__
@@ -422,7 +426,7 @@ if [[ $KIND == resume || $KIND == sync ]]; then
 fi
 
 # run.sh path quoted twice: once for the ssh shell, once for the `sh -c` tmux runs it with
-ssh "$HOST" "$REMOTE_PATH tmux new-session -d -s $(q "$SESSION") -x 200 -y 50 -c $(q "$RUN_CWD") $(q "$(q "$DEST/.transfer/run.sh")")"
+ssh "$HOST" "$REMOTE_PATH $TM new-session -d -s $(q "$SESSION") -x 200 -y 50 -c $(q "$RUN_CWD") $(q "$(q "$DEST/.transfer/run.sh")")"
 log "tmux session started"
 
 # --- get claude past first-run dialogs, then confirm it is working ---
@@ -432,22 +436,30 @@ STATE=unknown
 TRUST_SENT=0
 BYPASS_SENT=0
 PANE=""
+UI_SEEN=0
 for _ in $(seq 1 25); do
   sleep 3
-  PANE=$(ssh "$HOST" "$REMOTE_PATH tmux capture-pane -p -t $(q "$SESSION")" 2>/dev/null || true)
+  PANE=$(ssh "$HOST" "$REMOTE_PATH $TM capture-pane -p -t $(q "$SESSION")" 2>/dev/null || true)
   if grep -q '\[transfer\] claude exited' <<<"$PANE"; then
     STATE=exited; break
+  # Checked before the UI markers: a logged-out claude still draws its normal prompt and footer.
+  elif grep -qi 'Login expired\|Not logged in\|Please run /login\|OAuth session expired\|Failed to authenticate' <<<"$PANE"; then
+    STATE=needs-login; break
   elif grep -q 'Yes, I trust this folder' <<<"$PANE" && ((TRUST_SENT == 0)); then
     log "accepting folder-trust dialog"
-    ssh "$HOST" "$REMOTE_PATH tmux send-keys -t $(q "$SESSION") Down Enter"
+    ssh "$HOST" "$REMOTE_PATH $TM send-keys -t $(q "$SESSION") Down Enter"
     TRUST_SENT=1
   elif grep -q 'Yes, I accept' <<<"$PANE" && [[ $MODE == bypassPermissions ]] && ((BYPASS_SENT == 0)); then
     log "accepting bypass-permissions warning (mode=$MODE was requested)"
-    ssh "$HOST" "$REMOTE_PATH tmux send-keys -t $(q "$SESSION") Down Enter"
+    ssh "$HOST" "$REMOTE_PATH $TM send-keys -t $(q "$SESSION") Down Enter"
     BYPASS_SENT=1
   elif grep -q 'esc to interrupt\|⏵⏵\|shift+tab to cycle' <<<"$PANE"; then
-    STATE=running; break
-  elif grep -qi 'login\|sign in\|API key' <<<"$PANE"; then
+    # The UI is up; the first request decides whether auth works. Give it a few polls
+    # to fail with a login error before calling it running.
+    STATE=running
+    UI_SEEN=$((UI_SEEN + 1))
+    ((UI_SEEN >= 4)) && break
+  elif grep -qi 'sign in\|API key' <<<"$PANE"; then
     STATE=needs-login; break
   fi
 done
@@ -457,7 +469,7 @@ log "remote claude state: $STATE"
 emit_common
 [[ -n ${WIP:-} ]] && echo "WIP=$WIP"
 echo "STATE=$STATE"
-echo "ATTACH=ssh $HOST -t '$REMOTE_PATH tmux attach -t $SESSION'"
+echo "ATTACH=ssh $HOST -t '$REMOTE_PATH $TM attach -t $SESSION'"
 if [[ $KIND == resume || $KIND == sync ]]; then
   # The remote copy of the transcript is a superset of the local one up to the transfer point;
   # pulling it back overwrites the local tail written after the copy (this report turn).

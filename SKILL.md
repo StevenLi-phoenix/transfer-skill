@@ -107,29 +107,29 @@ The script:
 - `rsync -a` the project, excluding regenerable dirs (.venv, venv, node_modules, __pycache__, lint/test caches, .next, DerivedData, .DS_Store). `.git` and uncommitted/untracked work go along
 - puts TRANSFER.md, PROMPT.md, run.sh, id, mode, session and the ship-time git HEAD (`base`) in `<dest>/.transfer/`, and adds `.transfer/` to `.git/info/exclude`
 - copies the session last, so it holds the most context: `<id>.jsonl`, `<id>/`, `memory/` (with `--update`, so newer remote memory files are never overwritten), plus the per-session tmp dir (scratchpad, task outputs) when the remote uid matches
-- starts tmux session `transfer-<name>-<ts>` running `caffeinate -ims claude [--resume <id>] --permission-mode <mode> "<PROMPT.md>"`. The shell stays open after claude exits
-- answers the folder-trust dialog (and the bypass warning only when mode is bypassPermissions), then waits until claude is up
+- starts tmux session `transfer-<name>-<ts>` on its own tmux server (`tmux -L <SESSION>`, so every remote tmux command for it needs `-L <SESSION>`) running `caffeinate -ims claude [--resume <id>] --permission-mode <mode> "<PROMPT.md>"`. The shell stays open after claude exits
+- answers the folder-trust dialog (and the bypass warning only when mode is bypassPermissions), then waits until claude is up and its first request has not failed with a login error
 - prints `HOST= MODE= [REASON=] DEST= SESSION= [SESSION_ID=] BYTES= STATE= ATTACH= [PULLBACK=]` on stdout
 
 `STATE`:
 - `running`: good.
-- `needs-login`: tell the user to run `claude` once on the remote and log in.
-- `exited` or `unknown`: capture the pane (`tmux capture-pane -p -S -100 -t <SESSION>`), diagnose, fix, and relaunch. Don't report success.
+- `needs-login`: test auth over ssh first (`claude -p "reply ok"`). If that works, the pane's process just started before the login: `/exit` it and relaunch `<DEST>/.transfer/run.sh` in a fresh pane. If it fails too, tell the user to run `claude` once on the remote and `/login`, then relaunch. Either way this session stays alive and nothing is reported as done.
+- `exited` or `unknown`: capture the pane (`tmux -L <SESSION> capture-pane -p -S -100 -t <SESSION>`), diagnose, fix, and relaunch. Don't report success.
 
 ### 6. Report and stop
 Brief, in the user's language:
 - the mode (and `REASON` if it fell back), the remote dir, the tmux session, and `STATE`
-- attach: the `ATTACH` line (detach with `Ctrl-b d`). In resume mode the user can also follow through Remote Control, but the RC list shows **one** entry (same title, same `cse_…` id) that both machines' processes are bridged to, and the local one keeps answering it. Tell the user to `/exit` the local session right after the transfer so the RC entry is driven by the remote only. Verify with `jq '.replBridgePlaceholders' ~/.claude.json` on both ends (same cse id, different pids). On the remote, `/rc` in the autocomplete reads "Disconnect Remote Control" when it is already connected, so don't press Enter there.
+- attach: the `ATTACH` line (detach with `Ctrl-b d`). In resume mode the user can also follow through Remote Control, but the RC list shows **one** entry (same title, same `cse_…` id) that both machines' processes are bridged to, and the local one keeps answering it. The local session ends itself at the end of this step, so the RC entry is driven by the remote only. Verify with `jq '.replBridgePlaceholders' ~/.claude.json` on both ends (same cse id, different pids). On the remote, `/rc` in the autocomplete reads "Disconnect Remote Control" when it is already connected, so don't press Enter there.
 - getting work back: `git fetch <host>:<DEST> <branch>:<branch>` once the remote commits. In resume mode, the `PULLBACK` line brings the remote transcript and memory back, so the conversation can later be resumed here.
-- the local working tree is left untouched. **Don't keep using this session locally after a resume-mode transfer**: both machines now hold the same session id, so they would fork.
+- the local working tree is left untouched. **This session stops here**: both machines now hold the same session id, so going on locally would fork it.
 
-Then end the turn. Don't keep working on the task locally.
+**Then end this session with `/suicide now`** (Skill `suicide`, args `now`; step 1 already stopped the background work, and `now` skips `/end`'s local commits, which a transfer must not make). Do it only when `STATE=running` and the pane shows the remote actually working on the prompt: capture it once more (`tmux -L <SESSION> capture-pane -p -t <SESSION> -S -15`) and make sure there is no `Login expired` or `Not logged in`. The report above is the recap. Add `- Exit: /suicide now → this session's claude process`, and make the kill script the last tool call of the turn. When the remote is not working, keep this session alive as the fallback, report what failed, and don't call `/suicide`.
 
-## After the transfer: the user may keep talking to this session
-The user can still type here. Don't do the task here; relay it, so two sessions never edit the same code.
+## When this session stays alive after a transfer
+Normally step 6 ends this session. It stays when the remote failed, or when the user resumed it here afterwards. Then the user may keep typing here. Don't do the task here; relay it, so two sessions never edit the same code.
 - Put the remote session's instruction in a file and paste it into its tmux pane (a one-line `send-keys` mangles long text):
-  `scp msg.txt <host>:/tmp/msg.txt && ssh <host> 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; tmux load-buffer -b relay /tmp/msg.txt && tmux paste-buffer -b relay -t <SESSION> && sleep 1 && tmux send-keys -t <SESSION> Enter'`
-  Quote the user's words, say what you already verified, and what the remote owns now. Check the pane afterwards (`tmux capture-pane -p -t <SESSION> -S -15`): a busy session queues the message and reads it after its current step.
+  `scp msg.txt <host>:/tmp/msg.txt && ssh <host> 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; T="tmux -L <SESSION>"; $T load-buffer -b relay /tmp/msg.txt && $T paste-buffer -b relay -t <SESSION> && sleep 1 && $T send-keys -t <SESSION> Enter'`
+  Quote the user's words, say what you already verified, and what the remote owns now. Check the pane afterwards (`tmux -L <SESSION> capture-pane -p -t <SESSION> -S -15`): a busy session queues the message and reads it after its current step.
 - Work that was finished here after the handoff goes over as a patch, not as files: commit it locally, `git format-patch -1 --stdout > x.patch`, `scp` it, and tell the remote to `git am --3way x.patch`.
 - Small read-only checks here are fine (probing a service, reading docs, testing a hypothesis in an isolated sandbox). Anything that changes the shared target, or the code the remote is editing, goes through the remote.
 
@@ -138,7 +138,9 @@ The user can still type here. Don't do the task here; relay it, so two sessions 
 - Claude's trust and bypass dialogs list "No, exit" first and can default to it, so a plain Enter exits. The script sends Down+Enter once per dialog.
 - Non-interactive ssh on the mini lacks `~/.local/bin` and `/opt/homebrew/bin` in PATH. The script prefixes them on every remote command.
 - macOS ships openrsync (2.6.9-compatible): there's no `--protect-args`, so remote paths are passed through `printf %q`. `/bin/bash` is 3.2, and the script stays compatible with it.
-- A tool call the user rejects mid-run may already have executed. Check `tmux ls` on the remote before assuming nothing launched.
+- A tool call the user rejects mid-run may already have executed. Check `tmux -L <SESSION> ls` on the remote before assuming nothing launched.
+- A long-lived tmux server (the default socket, started weeks ago) keeps the security context it was started in, and claude inside it can fail to refresh OAuth (`Login expired`, `OAuth session expired and could not be refreshed`) while `claude -p` over ssh works. Transfers made before 1.5.0 run on that default server: relaunch them on their own socket (`tmux -L <SESSION> new -d -s <SESSION> <DEST>/.transfer/run.sh`).
+- Remote commands go through the remote login shell, which is zsh on the mini: a word starting with `=` (`echo ====`) is an equals expansion that aborts the whole command line. Quote it or leave it out.
 - `-I` reads the model from the transcript and the effort from `settings.json` (`modelSettings.<model>.effortLevel`, else `effortLevel`). An effort changed with `/effort` for this session only is not in the file; pass `-E` then.
 - A reply to the user right after the transfer should state the resolved model/effort, the mode and why, and which services keep running on which host.
 - Old copy-mode leftovers under `~/transfer/` on the mini are not cleaned automatically any more. List them with `ssh mini 'du -sh ~/transfer/*'` and remove them by hand when the user asks.

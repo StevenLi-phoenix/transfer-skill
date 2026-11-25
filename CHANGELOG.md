@@ -2,6 +2,13 @@
 
 All notable changes to this skill are documented here. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.5.0] - 2026-11-25
+### Changed
+- After a successful transfer, the local session ends itself with `/suicide now`, so the session id can't fork and Remote Control is driven by the remote only. When the remote is not working, the local session stays as the fallback.
+- Each transfer runs on its own tmux server (`tmux -L <session>`); `ATTACH` and the relay commands use that socket.
+### Fixed
+- A logged-out remote is reported as `needs-login` instead of `running`. Login errors are checked before the UI markers, and the script waits a few polls after the UI appears for the first request to fail.
+
 ## [1.4.0] - 2026-11-02
 ### Added
 - `-I` (`/transfer --inherit`), `-M local`, `-E local`: launch the remote session with this session's own model (last model in the transcript) and effort (`settings.json` `modelSettings.<model>.effortLevel`, else `effortLevel`).

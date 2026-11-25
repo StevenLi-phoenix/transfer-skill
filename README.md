@@ -52,7 +52,7 @@ It prints `HOST= MODE= DEST= SESSION= STATE= ATTACH= PULLBACK=` lines. To watch 
 1. Claude stops work locally and writes a short `TRANSFER.md`: what's different on the remote, the next steps, and your extra instructions.
 2. `transfer.sh` probes the remote without changing anything, picks resume or copy mode, and rsyncs the project.
 3. It copies the session transcript last, so the remote gets the most context.
-4. It starts `tmux` → `caffeinate -ims claude --resume <id> …`, answers the folder-trust dialog, and waits until Claude is up.
+4. It starts `caffeinate -ims claude --resume <id> …` in a tmux server of its own (`tmux -L <session>`), answers the folder-trust dialog, and waits until Claude is up and its first request has not failed with a login error. Then the local session ends itself with `/suicide now`.
 
 See [SKILL.md](SKILL.md) for the full procedure Claude follows and the gotchas.
 

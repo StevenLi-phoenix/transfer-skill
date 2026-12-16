@@ -2,6 +2,15 @@
 
 All notable changes to this skill are documented here. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.6.0] - 2026-12-16
+### Added
+- `cleanup-local.sh`: once the remote works, frees this machine: stops every process carrying this session's `CLAUDE_CODE_SESSION_ID` (detached runners, ssh tunnels, tmux servers, colima/lima VMs via `colima stop`/`limactl stop`; SIGTERM, then SIGKILL after 15 s), deletes the per-session tmp dir after claude exits, deletes `-p` temp paths, and deletes regenerable dirs in the project (venvs by `pyvenv.cfg`, `node_modules`, `__pycache__`, caches) that hold no tracked files.
+- `transfer.sh` prints `CLEANUP=`; the dry run previews what the cleanup will free.
+### Changed
+- SKILL.md: local processes the task depends on go into the handoff with restart commands for the remote; the remote must reach every host the task uses before shipping; step 6 runs the cleanup before `/suicide now`.
+### Fixed
+- A transfer no longer leaves detached runners, VMs and temp files behind on this machine after the local session ends.
+
 ## [1.5.0] - 2026-11-25
 ### Changed
 - After a successful transfer, the local session ends itself with `/suicide now`, so the session id can't fork and Remote Control is driven by the remote only. When the remote is not working, the local session stays as the fallback.

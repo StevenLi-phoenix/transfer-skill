@@ -12,6 +12,7 @@ Your laptop is about to sleep, or you're about to leave the house, and Claude is
 - **Reuses a checkout that is already there.** If the remote already has the project at the same path as a git checkout of the same repo, it saves that checkout's uncommitted changes on a `wip/transfer-<ts>` branch, fast-forwards the branch to `origin`, and resumes the same session there (sync mode). Memory is synced both ways.
 - **Same Claude config on both ends.** `~/.claude` (CLAUDE.md, settings and hooks, rules, skills, memory) is a git checkout of a private config repo on each machine and is synced through git before every transfer, with a secret scan; sessions and credentials stay out. `-K` syncs config only.
 - **Safe by default.** It never rsyncs into an existing remote directory; anything else falls back to copy mode. The payload has a 2 GiB guard, and remote disk space is checked before anything is sent. Nothing local is changed.
+- **Leaves this machine clean.** Once the remote works, `cleanup-local.sh` stops every process the session started here (also detached runners, ssh tunnels and colima/lima VMs, found by the session id in their environment), deletes the session's temp dir and the project's regenerable dirs (venvs, `node_modules`, caches), and reports the memory and disk it freed. A failed transfer leaves everything in place as the fallback.
 - **Copy-mode fallback.** When the same path can't be used, a fresh remote session starts from a handoff brief that Claude writes before leaving.
 
 ## Install
@@ -43,9 +44,10 @@ The script on its own:
 ```sh
 transfer.sh -n <src_dir>                                         # dry run: prints MODE=resume|sync|copy and why
 transfer.sh [-H host] [-m mode] [-M model] [-E effort | -I] [-B branch] [-C] [-f] <src_dir> TRANSFER.md
+cleanup-local.sh [-n] [-k] [-s session_id] [-p temp_path]... <src_dir>   # after the remote works; -n previews
 ```
 
-It prints `HOST= MODE= DEST= SESSION= STATE= ATTACH= PULLBACK=` lines. To watch the remote session, run the `ATTACH` command (detach with `Ctrl-b d`). The `PULLBACK` command brings the remote transcript home, so you can resume the conversation locally again later.
+It prints `HOST= MODE= DEST= SESSION= STATE= ATTACH= CLEANUP= PULLBACK=` lines. To watch the remote session, run the `ATTACH` command (detach with `Ctrl-b d`). The `PULLBACK` command brings the remote transcript home, so you can resume the conversation locally again later.
 
 ## How it works
 
@@ -53,6 +55,7 @@ It prints `HOST= MODE= DEST= SESSION= STATE= ATTACH= PULLBACK=` lines. To watch 
 2. `transfer.sh` probes the remote without changing anything, picks resume or copy mode, and rsyncs the project.
 3. It copies the session transcript last, so the remote gets the most context.
 4. It starts `caffeinate -ims claude --resume <id> …` in a tmux server of its own (`tmux -L <session>`), answers the folder-trust dialog, and waits until Claude is up and its first request has not failed with a login error. Then the local session ends itself with `/suicide now`.
+5. Claude checks the remote pane, runs the `CLEANUP` line to free this machine, reports, and ends the local session.
 
 See [SKILL.md](SKILL.md) for the full procedure Claude follows and the gotchas.
 

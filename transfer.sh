@@ -45,8 +45,10 @@
 # copied (--ignore-existing; openrsync ignores --update, so nothing is ever overwritten).
 #
 # Remote layout: <dest>/.transfer/  (TRANSFER.md, PROMPT.md, run.sh, id, mode, session, base; git-excluded)
-# Nothing is cleaned up automatically: the remote copy stays where it is so work can go on
-# there. The remote transcript lives in ~/.claude/projects/<slug>/ (PULLBACK line brings it back).
+# The remote copy stays where it is so work can go on there. The remote transcript lives in
+# ~/.claude/projects/<slug>/ (PULLBACK line brings it back). Local cleanup is a separate step:
+# once the remote works, run the CLEANUP line (cleanup-local.sh) to stop this session's local
+# processes and free its temp files and regenerable storage; the dry run previews it.
 # Prints KEY=VALUE lines on stdout for the caller; logs go to stderr.
 set -euo pipefail
 
@@ -307,8 +309,13 @@ emit_common() {
   return 0
 }
 
+CLEANUP_SH="$(cd "$(dirname "$0")" && pwd)/cleanup-local.sh"
 if ((DRY)); then
   ((NO_CONFIG == 0)) && sync_config 1
+  if [[ -n $SID && -x $CLEANUP_SH ]]; then
+    log "local cleanup preview (runs only after the remote works; stop or restart these there):"
+    "$CLEANUP_SH" -n -s "$SID" "$SRC" >&2 || log "cleanup preview failed"
+  fi
   log "dry run: nothing sent"
   emit_common
   echo "DRY=1"
@@ -470,6 +477,7 @@ emit_common
 [[ -n ${WIP:-} ]] && echo "WIP=$WIP"
 echo "STATE=$STATE"
 echo "ATTACH=ssh $HOST -t '$REMOTE_PATH $TM attach -t $SESSION'"
+[[ -n $SID ]] && echo "CLEANUP=$(q "$CLEANUP_SH") -s $(q "$SID") $(q "$SRC")"
 if [[ $KIND == resume || $KIND == sync ]]; then
   # The remote copy of the transcript is a superset of the local one up to the transfer point;
   # pulling it back overwrites the local tail written after the copy (this report turn).

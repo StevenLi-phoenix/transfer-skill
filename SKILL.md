@@ -1,6 +1,6 @@
 ---
 name: transfer
-description: Use when user invokes /transfer (or says "offload this to mini", "move this task to the mac mini", "continue this on mini"). Aborts the current task locally and moves it to the Mac mini — by default by copying the project to the same absolute path plus this session's transcript and resuming the SAME conversation there (`claude --resume`), falling back to a fresh session seeded with a handoff prompt — inside tmux, wrapped in caffeinate, in auto permission mode. Invoking /transfer is the user's explicit authorization to copy the project and session transcript to the remote host and launch Claude there.
+description: Use when user invokes /transfer (or says "offload this to mini", "move this task to the mac mini", "continue this on mini"). Aborts the current task locally, moves it to the Mac mini — by default by copying the project to the same absolute path plus this session's transcript and resuming the SAME conversation there (`claude --resume`), falling back to a fresh session seeded with a handoff prompt — inside tmux, wrapped in caffeinate, in auto permission mode, then frees this machine (the session's processes, temp files and regenerable storage) once the remote works. Invoking /transfer is the user's explicit authorization to copy the project and session transcript to the remote host and launch Claude there.
 ---
 
 # Transfer — move the current task to another machine
@@ -39,7 +39,7 @@ Resume and sync need the identical path because Claude Code finds sessions by th
 
 **Sync mode ships only what is pushed.** Local uncommitted changes (`LOCAL_DIRTY=1`) and unpushed commits (`LOCAL_AHEAD>0`) stay here. If they matter, commit and push them (only when the user allowed pushing), or use `-C`. If the remote branch has diverged or untracked files block the fast-forward, the script stops before launching anything; report the error rather than forcing it.
 
-Nothing is cleaned up automatically. The remote copy stays where it is so the user can keep working there.
+The remote copy stays where it is so the user can keep working there. Locally, once the remote works, step 6 frees what this session holds on this machine with `cleanup-local.sh`: its processes (memory), its temp files, and regenerable storage in the project. The project's own files and the transcript stay as the fallback and the PULLBACK target.
 
 ## Config sync (CLAUDE.md, settings + hooks, rules, skills, memory)
 
@@ -55,7 +55,8 @@ Don't use rsync `--update` on macOS: the bundled openrsync ignores it and overwr
 - Make **no further progress** on the task. Don't finish "just one more step".
 - Stop background work **this session started on this machine**: Monitor watchers, local `ssh ... tail -F` follows, background Bash, its own agents (TaskStop; it is a deferred tool, load it with ToolSearch first; kill only PIDs you launched, after checking the command line). Never touch other sessions' processes.
 - **Services that run on another host and are the task's subject stay up** (a game server, a training job, a systemd unit on a GPU box). They are not "local background work": stopping them would undo the task. Record each in the handoff (host, unit or container name, how to check it, how to stop it) and say that the monitors you just stopped must be re-armed on the remote.
-- Do not commit, stash, reset or clean anything locally **as part of the transfer**. The rsync ships the working tree as it is, and the local copy stays untouched as the fallback. (Committing finished work earlier in the session is normal.)
+- **Work running on this machine that the task depends on moves with it; nothing stays behind.** After a successful transfer, step 6 stops every process this session started here, detached ones included (runners, ssh tunnels, VMs and containers, dev servers, caffeinate). The handoff lists each one the task still needs, with the exact command to start it on the remote. The remote must reach every host, port and credential the task uses; when it can't, the transfer would leave the task dead, so tell the user and don't ship.
+- Do not commit, stash or reset locally **as part of the transfer**, and clean nothing before the remote works. The rsync ships the working tree as it is, and until step 6 the local copy is the fallback. (Committing finished work earlier in the session is normal.)
 
 ### 2. Pick the source dir
 The project root the task is in: `git rev-parse --show-toplevel` from the cwd, else the cwd. If that's `$HOME` or `/`, stop and ask which directory to ship.
@@ -66,7 +67,7 @@ The project root the task is in: `git rev-parse --show-toplevel` from the cwd, e
 ```bash
 ~/.claude/skills/transfer/transfer.sh -n [-H host] [-M model] [-E effort | -I] [-m mode] [-B branch] [-C] <src_dir>
 ```
-Probe with the final flags: the `src=... model=... effort=...` log line shows what will launch (`-I` resolves to concrete values there; check them). A dry run that sends nothing. It prints `MODE=resume|sync|copy`, `REASON=` (when it falls back), the sizes, and the remote dest. The session id defaults to `$CLAUDE_CODE_SESSION_ID`, which the Bash tool environment provides. Pass `-s <id>` only to move a different session.
+Probe with the final flags: the `src=... model=... effort=...` log line shows what will launch (`-I` resolves to concrete values there; check them). A dry run that sends nothing. It prints `MODE=resume|sync|copy`, `REASON=` (when it falls back), the sizes, and the remote dest. The session id defaults to `$CLAUDE_CODE_SESSION_ID`, which the Bash tool environment provides. Pass `-s <id>` only to move a different session. It also previews the local cleanup (`cleanup-local.sh -n`): the processes, temp files and regenerable dirs step 6 will free. Every listed process the task still needs goes into the handoff with its restart command on the remote.
 
 ### 4. Write the handoff
 Write `<scratchpad>/TRANSFER.md` (scratchpad dir from the system prompt; else `/tmp`). Never put secret values in it (`.env` files ship via rsync without being read).
@@ -83,7 +84,7 @@ Write `<scratchpad>/TRANSFER.md` (scratchpad dir from the system prompt; else `/
   <runtime versions that differ, missing deps (node_modules/.venv were not copied → recreate), network/quotas, anything machine-specific you noticed during the probe>
 
   ## Still running elsewhere / monitors to re-arm
-  <services on other hosts (host, unit/container, check and stop commands); the watchers stopped here and the exact commands to start them again>
+  <services on other hosts (host, unit/container, check and stop commands); the watchers stopped here and the local processes the cleanup stops (runners, tunnels, VMs), each with the exact command to start it on the remote>
 
   ## Next steps
   <prioritized, concrete; where the conversation left off>
@@ -109,7 +110,7 @@ The script:
 - copies the session last, so it holds the most context: `<id>.jsonl`, `<id>/`, `memory/` (with `--update`, so newer remote memory files are never overwritten), plus the per-session tmp dir (scratchpad, task outputs) when the remote uid matches
 - starts tmux session `transfer-<name>-<ts>` on its own tmux server (`tmux -L <SESSION>`, so every remote tmux command for it needs `-L <SESSION>`) running `caffeinate -ims claude [--resume <id>] --permission-mode <mode> "<PROMPT.md>"`. The shell stays open after claude exits
 - answers the folder-trust dialog (and the bypass warning only when mode is bypassPermissions), then waits until claude is up and its first request has not failed with a login error
-- prints `HOST= MODE= [REASON=] DEST= SESSION= [SESSION_ID=] BYTES= STATE= ATTACH= [PULLBACK=]` on stdout
+- prints `HOST= MODE= [REASON=] DEST= SESSION= [SESSION_ID=] BYTES= STATE= ATTACH= CLEANUP= [PULLBACK=]` on stdout
 
 `STATE`:
 - `running`: good.
@@ -121,9 +122,12 @@ Brief, in the user's language:
 - the mode (and `REASON` if it fell back), the remote dir, the tmux session, and `STATE`
 - attach: the `ATTACH` line (detach with `Ctrl-b d`). In resume mode the user can also follow through Remote Control, but the RC list shows **one** entry (same title, same `cse_…` id) that both machines' processes are bridged to, and the local one keeps answering it. The local session ends itself at the end of this step, so the RC entry is driven by the remote only. Verify with `jq '.replBridgePlaceholders' ~/.claude.json` on both ends (same cse id, different pids). On the remote, `/rc` in the autocomplete reads "Disconnect Remote Control" when it is already connected, so don't press Enter there.
 - getting work back: `git fetch <host>:<DEST> <branch>:<branch>` once the remote commits. In resume mode, the `PULLBACK` line brings the remote transcript and memory back, so the conversation can later be resumed here.
-- the local working tree is left untouched. **This session stops here**: both machines now hold the same session id, so going on locally would fork it.
+- what the cleanup freed (below): processes stopped and MiB of memory, temp and storage, from its summary line
+- the local working tree keeps its files; only regenerable dirs are gone. **This session stops here**: both machines now hold the same session id, so going on locally would fork it.
 
-**Then end this session with `/suicide now`** (Skill `suicide`, args `now`; step 1 already stopped the background work, and `now` skips `/end`'s local commits, which a transfer must not make). Do it only when `STATE=running` and the pane shows the remote actually working on the prompt: capture it once more (`tmux -L <SESSION> capture-pane -p -t <SESSION> -S -15`) and make sure there is no `Login expired` or `Not logged in`. The report above is the recap. Add `- Exit: /suicide now → this session's claude process`, and make the kill script the last tool call of the turn. When the remote is not working, keep this session alive as the fallback, report what failed, and don't call `/suicide`.
+**Free this machine before the report.** Only when `STATE=running` and the pane check below passes, run the `CLEANUP` line. Add `-p <path>` for every temp file or dir this session created outside the project (clones and downloads in `/tmp`, build outputs, extracted archives); under the temp dirs they are deleted, elsewhere they go to the Trash. Add `-k` only when the user keeps working in the local tree and needs its installed deps. The script stops every process carrying this session's id (VMs through colima/limactl first, then SIGTERM, SIGKILL after 15 s), deletes the per-session tmp dir once claude has exited, and deletes the project's regenerable dirs (venvs by `pyvenv.cfg`, node_modules, `__pycache__`, caches) unless they hold tracked files. It prints `PROCS= RSS_MB= TMP_MB= STORAGE_MB=`; a `WARNING: still alive` line means something survived SIGKILL: name it in the report.
+
+**Then end this session with `/suicide now`** (Skill `suicide`, args `now`; step 1 and the cleanup already stopped the background work, and `now` skips `/end`'s local commits, which a transfer must not make). Do it only when `STATE=running` and the pane shows the remote actually working on the prompt: capture it once more (`tmux -L <SESSION> capture-pane -p -t <SESSION> -S -15`) and make sure there is no `Login expired` or `Not logged in`. The report above is the recap. Add `- Exit: /suicide now → this session's claude process`, and make the kill script the last tool call of the turn. When the remote is not working, keep this session alive as the fallback, report what failed, and don't call `/suicide`.
 
 ## When this session stays alive after a transfer
 Normally step 6 ends this session. It stays when the remote failed, or when the user resumed it here afterwards. Then the user may keep typing here. Don't do the task here; relay it, so two sessions never edit the same code.

@@ -24,7 +24,7 @@
 #     process has exited, so the rest of the turn (the /suicide call) still has it.
 #   storage: regenerable dirs inside src_dir that contain no git-tracked files: Python venvs
 #     (found by pyvenv.cfg, any name), node_modules, __pycache__, lint/test caches, .next,
-#     DerivedData.
+#     DerivedData. src_dir itself and dirs holding a .git are never deleted.
 # Summary on stdout: PROCS= RSS_MB= TMP_MB= STORAGE_MB= (DRY=1 on a dry run); details on stderr.
 set -euo pipefail
 
@@ -179,6 +179,15 @@ if ((KEEP == 0)); then
   IS_GIT=0
   git -C "$SRC" rev-parse --git-dir >/dev/null 2>&1 && IS_GIT=1
   PYC=()
+  # A pyvenv.cfg in the project root (python -m venv .) or in a nested checkout's root marks a
+  # dir that holds more than a venv: never delete the project itself or another git checkout.
+  not_a_checkout() {
+    local d
+    while IFS= read -r d; do
+      if [[ $d == "$SRC" || -e $d/.git ]]; then log "keep $d: project root or git checkout"; continue; fi
+      printf '%s\n' "$d"
+    done
+  }
   while IFS= read -r d; do
     # __pycache__ is never worth a per-dir git/du call: batched below
     if [[ $(basename "$d") == __pycache__ ]]; then PYC+=("$d"); continue; fi
@@ -194,7 +203,7 @@ if ((KEEP == 0)); then
     find "$SRC" -maxdepth 5 -name .git -prune -o -name pyvenv.cfg -type f -print 2>/dev/null | sed 's#/pyvenv.cfg$##'
     find "$SRC" -name .git -prune -o -type d \( -name node_modules -o -name __pycache__ -o -name .pytest_cache \
       -o -name .mypy_cache -o -name .ruff_cache -o -name .next -o -name DerivedData \) -prune -print 2>/dev/null
-  } | sort -u | awk 'NR == 1 || index($0, last "/") != 1 {print; last = $0}')
+  } | sort -u | not_a_checkout | awk 'NR == 1 || index($0, last "/") != 1 {print; last = $0}')
   if ((${#PYC[@]})); then
     kb=$(printf '%s\0' "${PYC[@]}" | xargs -0 du -sk 2>/dev/null | awk '{s+=$1} END {print s+0}')
     STORAGE_KB=$((STORAGE_KB + kb))

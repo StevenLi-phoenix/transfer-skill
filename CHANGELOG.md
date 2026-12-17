@@ -2,6 +2,10 @@
 
 All notable changes to this skill are documented here. Format: [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+### Fixed
+- `transfer.sh` keeps a transcript already on the remote as `<id>.jsonl.pre-transfer-<ts>` instead of overwriting it, and warns; `tests/remote-transcript.sh` covers it.
+
 ## [1.6.0] - 2026-12-16
 ### Added
 - `cleanup-local.sh`: once the remote works, frees this machine: stops every process carrying this session's `CLAUDE_CODE_SESSION_ID` (detached runners, ssh tunnels, tmux servers, colima/lima VMs via `colima stop`/`limactl stop`; SIGTERM, then SIGKILL after 15 s), deletes the per-session tmp dir after claude exits, deletes `-p` temp paths, and deletes regenerable dirs in the project (venvs by `pyvenv.cfg`, `node_modules`, `__pycache__`, caches) that hold no tracked files.

@@ -422,7 +422,12 @@ if [[ -n $SLUG_DIR && -d $SLUG_DIR/memory && ! -d $HOME/.claude/.git ]]; then
   rsync -a --ignore-existing "$SLUG_DIR/memory" "$HOST:$(q "$RSLUG")/"
 fi
 if [[ $KIND == resume || $KIND == sync ]]; then
-  rsync -a "$SESSION_FILE" "$HOST:$(q "$RSLUG")/"
+  # A transcript already on the remote (an earlier transfer of this session that kept running
+  # there, not pulled back) may hold turns the local one lacks: keep it beside the new copy.
+  rsync -a -b --suffix=".pre-transfer-$TS" "$SESSION_FILE" "$HOST:$(q "$RSLUG")/"
+  if ssh "$HOST" "test -e $(q "$RSLUG/$SID.jsonl.pre-transfer-$TS")"; then
+    log "WARNING: $HOST already had transcript $SID.jsonl; its old copy is $RSLUG/$SID.jsonl.pre-transfer-$TS"
+  fi
   [[ -d $SLUG_DIR/$SID ]] && rsync -a "$SLUG_DIR/$SID" "$HOST:$(q "$RSLUG")/"
   # per-session tmp (scratchpad, background task outputs): same path only makes sense with the same uid
   if [[ -d $LOCAL_TMP && $RUID == "$(id -u)" ]]; then

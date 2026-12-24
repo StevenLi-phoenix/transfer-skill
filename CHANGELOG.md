@@ -4,6 +4,7 @@ All notable changes to this skill are documented here. Format: [Keep a Changelog
 
 ## [Unreleased]
 ### Fixed
+- `cleanup-local.sh` deletes a dir with a `pyvenv.cfg` only when it holds nothing but a venv, so `python -m venv .` in the project root, a subdir or a nested checkout no longer costs the user's files.
 - `transfer.sh` no longer overwrites remote turns the local transcript lacks (second transfer without a PULLBACK): the remote copy is kept as `<id>.jsonl.pre-transfer-<ts>` with a warning.
 
 ## [1.6.0] - 2026-12-16

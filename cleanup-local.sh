@@ -24,7 +24,7 @@
 #     process has exited, so the rest of the turn (the /suicide call) still has it.
 #   storage: regenerable dirs inside src_dir that contain no git-tracked files: Python venvs
 #     (found by pyvenv.cfg, any name), node_modules, __pycache__, lint/test caches, .next,
-#     DerivedData.
+#     DerivedData. A pyvenv.cfg dir that also holds other files is kept.
 # Summary on stdout: PROCS= RSS_MB= TMP_MB= STORAGE_MB= (DRY=1 on a dry run); details on stderr.
 set -euo pipefail
 
@@ -179,6 +179,17 @@ if ((KEEP == 0)); then
   IS_GIT=0
   git -C "$SRC" rev-parse --git-dir >/dev/null 2>&1 && IS_GIT=1
   PYC=()
+  # `python -m venv .` puts pyvenv.cfg next to the user's own files, so the marker alone does not
+  # make a dir disposable: delete it only when everything at its top level belongs to a venv.
+  only_venv() {
+    local d x
+    while IFS= read -r d; do
+      x=$(find "$d" -mindepth 1 -maxdepth 1 | sed 's#.*/##' \
+        | grep -vxE 'pyvenv\.cfg|bin|lib|lib64|include|share|etc|man|Scripts|Lib|Include|\.gitignore|\.lock|CACHEDIR\.TAG|\.DS_Store' | head -1 || true)
+      if [[ $d == "$SRC" || -n $x ]]; then log "keep $d: has pyvenv.cfg but is not just a venv${x:+ (holds $x)}"; continue; fi
+      printf '%s\n' "$d"
+    done
+  }
   while IFS= read -r d; do
     # __pycache__ is never worth a per-dir git/du call: batched below
     if [[ $(basename "$d") == __pycache__ ]]; then PYC+=("$d"); continue; fi
@@ -191,7 +202,7 @@ if ((KEEP == 0)); then
     log "regenerable $d ($((kb / 1024)) MiB): delete"
     ((DRY)) || rm -rf -- "$d"
   done < <({
-    find "$SRC" -maxdepth 5 -name .git -prune -o -name pyvenv.cfg -type f -print 2>/dev/null | sed 's#/pyvenv.cfg$##'
+    find "$SRC" -maxdepth 5 -name .git -prune -o -name pyvenv.cfg -type f -print 2>/dev/null | sed 's#/pyvenv.cfg$##' | only_venv
     find "$SRC" -name .git -prune -o -type d \( -name node_modules -o -name __pycache__ -o -name .pytest_cache \
       -o -name .mypy_cache -o -name .ruff_cache -o -name .next -o -name DerivedData \) -prune -print 2>/dev/null
   } | sort -u | awk 'NR == 1 || index($0, last "/") != 1 {print; last = $0}')

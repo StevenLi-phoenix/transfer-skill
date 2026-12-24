@@ -23,4 +23,16 @@ echo 'home = /usr/bin' >"$p/tool/pyvenv.cfg"; echo work >"$p/tool/work.py"; echo
 HOME="$t/home" "$here/cleanup-local.sh" -s "$sid" "$p" >/dev/null 2>"$t/log2"
 [[ -f $p/tool/work.py ]] || { cat "$t/log2"; fail "nested checkout with a root pyvenv.cfg was deleted"; }
 [[ ! -e $p/env ]] || fail "plain venv was kept"
+
+# 3. subdir made with `python -m venv .` next to the user's own files, no .git anywhere
+p="$t/sub"; mkdir -p "$p/tool/bin" "$p/tool/node_modules/x"
+echo 'home = /usr/bin' >"$p/tool/pyvenv.cfg"; echo work >"$p/tool/work.py"
+HOME="$t/home" "$here/cleanup-local.sh" -s "$sid" "$p" >/dev/null 2>"$t/log3"
+[[ -f $p/tool/work.py ]] || { cat "$t/log3"; fail "user files beside a pyvenv.cfg were deleted"; }
+[[ ! -e $p/tool/node_modules ]] || fail "regenerable dir inside a kept dir was kept"
+
+# 4. a real venv is still recognised
+p="$t/real"; mkdir -p "$p"; python3 -m venv "$p/myenv"
+HOME="$t/home" "$here/cleanup-local.sh" -s "$sid" "$p" >/dev/null 2>"$t/log4"
+[[ ! -e $p/myenv ]] || { cat "$t/log4"; fail "a real venv was kept"; }
 echo PASS

@@ -4,7 +4,7 @@ All notable changes to this skill are documented here. Format: [Keep a Changelog
 
 ## [Unreleased]
 ### Fixed
-- `cleanup-local.sh` no longer deletes the project dir itself or a nested git checkout when its root holds a `pyvenv.cfg`; `tests/cleanup-storage.sh` covers it.
+- `cleanup-local.sh` deletes a dir with a `pyvenv.cfg` only when it holds nothing but a venv, so `python -m venv .` in the project root, a subdir or a nested checkout no longer costs the user's files.
 
 ## [1.6.0] - 2026-12-16
 ### Added

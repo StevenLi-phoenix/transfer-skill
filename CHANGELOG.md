@@ -4,7 +4,7 @@ All notable changes to this skill are documented here. Format: [Keep a Changelog
 
 ## [Unreleased]
 ### Fixed
-- `transfer.sh` keeps a transcript already on the remote as `<id>.jsonl.pre-transfer-<ts>` instead of overwriting it, and warns; `tests/remote-transcript.sh` covers it.
+- `transfer.sh` no longer overwrites remote turns the local transcript lacks (second transfer without a PULLBACK): the remote copy is kept as `<id>.jsonl.pre-transfer-<ts>` with a warning.
 
 ## [1.6.0] - 2026-12-16
 ### Added

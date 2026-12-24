@@ -425,8 +425,13 @@ if [[ $KIND == resume || $KIND == sync ]]; then
   # A transcript already on the remote (an earlier transfer of this session that kept running
   # there, not pulled back) may hold turns the local one lacks: keep it beside the new copy.
   rsync -a -b --suffix=".pre-transfer-$TS" "$SESSION_FILE" "$HOST:$(q "$RSLUG")/"
-  if ssh "$HOST" "test -e $(q "$RSLUG/$SID.jsonl.pre-transfer-$TS")"; then
-    log "WARNING: $HOST already had transcript $SID.jsonl; its old copy is $RSLUG/$SID.jsonl.pre-transfer-$TS"
+  # After a PULLBACK the old copy is a prefix of the new one: nothing to keep.
+  if ssh "$HOST" "bash -s -- $(q "$RSLUG/$SID.jsonl") $(q "$RSLUG/$SID.jsonl.pre-transfer-$TS")" <<'EOS'
+[ -e "$2" ] || exit 1
+if head -c "$(($(wc -c <"$2")))" "$1" | cmp -s - "$2"; then rm -f -- "$2"; exit 1; fi
+EOS
+  then
+    log "WARNING: $HOST had turns in $SID.jsonl that this machine lacks; its copy is kept as $RSLUG/$SID.jsonl.pre-transfer-$TS"
   fi
   [[ -d $SLUG_DIR/$SID ]] && rsync -a "$SLUG_DIR/$SID" "$HOST:$(q "$RSLUG")/"
   # per-session tmp (scratchpad, background task outputs): same path only makes sense with the same uid
